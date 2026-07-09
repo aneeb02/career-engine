@@ -10,7 +10,9 @@ from app.database import get_db
 from app.models.company import Company
 from app.models.job import Job
 from app.models.user import User
+from app.schemas.feed import FeedResponse
 from app.schemas.job import JobDetail, JobListResponse
+from app.services import feed_service
 from app.services.job_service import get_job_with_description
 
 router = APIRouter()
@@ -54,6 +56,21 @@ async def list_jobs(
     ).scalars().all()
 
     return JobListResponse(total=total, results=[_to_detail(j) for j in rows])
+
+
+@router.get("/feed", response_model=FeedResponse)
+async def job_feed(
+    min_score: int = Query(default=0, ge=0, le=100),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> FeedResponse:
+    """Ranked feed of already-collected jobs for the current user, scored live
+    against their stored preferences + resume skills (no re-fetch, no session)."""
+    return await feed_service.get_feed(
+        db, current_user.user_id, min_score=min_score, limit=limit, offset=offset
+    )
 
 
 @router.get("/{job_id}", response_model=JobDetail)

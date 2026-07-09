@@ -1,4 +1,5 @@
 import { apiRequest, buildQuery } from './client'
+import type { JobResult } from './search'
 
 /** Mirrors the backend `JobDetail` schema. */
 export type JobDetail = {
@@ -35,4 +36,22 @@ export function listJobs(params?: {
  */
 export function getJob(jobId: string): Promise<JobDetail> {
   return apiRequest<JobDetail>(`/jobs/${jobId}`)
+}
+
+/** Mirrors the backend `FeedResponse` schema — the current user's ranked feed. */
+export type FeedResponse = {
+  total: number
+  results: JobResult[]
+}
+
+/**
+ * The current user's ranked job feed: the jobs the pipeline already collected,
+ * scored live against their stored preferences + resume. No search to run.
+ */
+export function getFeed(params?: {
+  min_score?: number
+  limit?: number
+  offset?: number
+}): Promise<FeedResponse> {
+  return apiRequest<FeedResponse>(`/jobs/feed${buildQuery(params)}`)
 }
