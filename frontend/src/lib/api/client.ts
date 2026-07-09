@@ -60,3 +60,16 @@ export async function apiRequest<T>(
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
+
+/** Build a `?a=1&b=2` query string from params, skipping undefined/null values. */
+export function buildQuery(
+  params?: Record<string, string | number | undefined | null>,
+): string {
+  if (!params) return ''
+  const usp = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null) usp.set(key, String(value))
+  }
+  const query = usp.toString()
+  return query ? `?${query}` : ''
+}
