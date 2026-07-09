@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
+    # Background pipeline — how often the scheduled job scan runs, in hours.
+    # (In-process scheduler; runs in every app instance — keep to one instance.)
+    scan_interval_hours: float = 2.0
+
     # Google OAuth ("Continue with Google"). The client id is the OAuth 2.0
     # Web client id from Google Cloud Console; empty disables the feature.
     google_client_id: str = ""
