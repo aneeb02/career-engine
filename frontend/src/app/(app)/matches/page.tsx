@@ -1,6 +1,7 @@
 'use client'
 
 import { Bookmark, Frown } from 'lucide-react'
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
 import { ApiError } from '@/lib/api/client'
@@ -37,13 +38,13 @@ function MatchCard({
   title,
   company,
   location,
-  url,
+  jobId,
 }: {
   score: number
   title: string
   company: string
   location: string | null
-  url: string
+  jobId: string
 }) {
   const high = score >= 80
   return (
@@ -74,10 +75,8 @@ function MatchCard({
         >
           <Bookmark className="h-5 w-5" />
         </button>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
+        <Link
+          href={`/jobs/${jobId}`}
           className={cn(
             'w-full rounded-full px-5 py-2 text-center font-semibold transition-colors sm:w-auto',
             high
@@ -86,7 +85,7 @@ function MatchCard({
           )}
         >
           Open
-        </a>
+        </Link>
       </div>
     </article>
   )
@@ -227,7 +226,7 @@ export default function MatchesPage() {
                 title={job.title}
                 company={job.company_name}
                 location={job.location}
-                url={job.url}
+                jobId={job.job_id}
               />
             ))}
         </div>
