@@ -3,10 +3,10 @@ from datetime import datetime, timezone
 from html import escape
 from typing import Any
 
+from app.job_description import normalize_job_description_text
 from app.sources.base import (
     BaseATSSource,
     RawJob,
-    strip_html,
 )
 from app.sources.html_sanitizer import sanitize_job_html
 from app.sources.salary_parser import extract_salary_range, parse_salary_amount
@@ -30,13 +30,24 @@ def _locations(job: dict) -> str:
 
 
 def _description(job: dict) -> str:
-    parts = [job.get("descriptionPlain", "") or ""]
+    parts = [
+        normalize_job_description_text(
+            plain_text=job.get("descriptionPlain"),
+            html=job.get("description"),
+        )
+    ]
     for section in job.get("lists", []):
         label = section.get("text", "")
-        content = strip_html(section.get("content"))
+        content = normalize_job_description_text(html=section.get("content"))
         if label and content:
-            parts.append(f"{label}: {content}")
-    return " ".join(filter(None, parts))
+            parts.append(f"{label}\n{content}")
+    additional = normalize_job_description_text(
+        plain_text=job.get("additionalPlain"),
+        html=job.get("additional"),
+    )
+    if additional:
+        parts.append(additional)
+    return normalize_job_description_text(plain_text="\n".join(filter(None, parts)))
 
 
 def _description_html(job: dict) -> str:
@@ -97,6 +108,7 @@ class LeverSource(BaseATSSource):
             company=company_name,
             location=_locations(raw),
             description=description or plain_description,
+            description_text=plain_description,
             source_name=self.name,
             posted_at=_from_epoch_millis(raw.get("createdAt")),
             salary_min=salary_min,

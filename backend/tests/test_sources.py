@@ -225,6 +225,7 @@ def test_greenhouse_stores_sanitized_semantic_html_as_description():
 
     assert parsed is not None
     assert parsed.description == "<h2>Requirements</h2><ul><li>Python</li></ul>"
+    assert parsed.description_text == "Requirements\n- Python"
 
 
 def test_lever_rebuilds_named_html_sections_without_trusting_attributes():
@@ -250,6 +251,9 @@ def test_lever_rebuilds_named_html_sections_without_trusting_attributes():
         "<p>Build reliable services.</p><h3>Requirements</h3>"
         "<ul><li>Python</li></ul><p>Closing note.</p>"
     )
+    assert parsed.description_text == (
+        "Build reliable services.\nRequirements\n- Python\nClosing note."
+    )
 
 
 def test_ashby_retains_its_documented_description_html_field():
@@ -266,6 +270,7 @@ def test_ashby_retains_its_documented_description_html_field():
 
     assert parsed is not None
     assert parsed.description == "<h2>What you will do</h2><p>Build products.</p>"
+    assert parsed.description_text == "What you will do Build products."
 
 
 @pytest.mark.parametrize(

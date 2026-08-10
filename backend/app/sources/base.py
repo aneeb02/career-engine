@@ -92,7 +92,14 @@ async def _send_with_safe_redirects(
     """
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
-        request = client.build_request("GET", current_url)
+        # Lever exposes descriptionPlain only in its JSON representation;
+        # Greenhouse and Ashby are JSON feeds as well, so make the shared
+        # representation explicit instead of relying on provider defaults.
+        request = client.build_request(
+            "GET",
+            current_url,
+            headers={"Accept": "application/json"},
+        )
         response = await client.send(request, stream=True)
         if not response.is_redirect:
             return response
@@ -221,6 +228,9 @@ class RawJob:
     location: str
     # Sanitized semantic HTML. Text-only consumers strip tags at their boundary.
     description: str = ""
+    # Canonical visible text. Adapters prefer provider plain-text fields and
+    # fall back to local HTML extraction when a provider exposes only markup.
+    description_text: str = ""
     source_name: str = ""
     posted_at: datetime | None = None
     deadline: datetime | None = None

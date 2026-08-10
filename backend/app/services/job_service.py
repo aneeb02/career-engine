@@ -1,10 +1,12 @@
 """Idempotently persist normalized ATS postings using the existing URL key."""
 
-from sqlalchemy import func, select
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSON, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.job_description import merge_plain_text, normalize_job_description_text
 from app.models.job import Job
 from app.sources import SOURCES, source_for_url
 from app.sources.base import RawJob
@@ -28,16 +30,49 @@ def _values_for_job(raw: RawJob, company_id: int) -> dict | None:
     if title is None or not url:
         return None
     description = sanitize_job_html(raw.description)
+    description_text = normalize_job_description_text(
+        plain_text=raw.description_text,
+        html=description,
+    )
     return {
         "company_id": company_id,
         "title": title,
         "url": url,
         "location": _bounded_text(raw.location, MAX_JOB_LOCATION_LENGTH),
         "description": description or None,
+        # Temporary home for validating plain-text quality before it receives
+        # a dedicated indexed column. Conflict updates merge this key instead
+        # of replacing structured metadata produced by later scoring stages.
+        "parsed_desc": {"plain_text": description_text} if description_text else None,
         "posted_at": raw.posted_at,
         "deadline": raw.deadline,
         "salary_min": raw.salary_min,
         "salary_max": raw.salary_max,
+    }
+
+
+def _merged_parsed_desc(cols, excluded):
+    existing = func.coalesce(cast(cols.parsed_desc, JSONB), cast({}, JSONB))
+    incoming = func.coalesce(cast(excluded.parsed_desc, JSONB), cast({}, JSONB))
+    return cast(existing.op("||")(incoming), JSON)
+
+
+def _conflict_update_values(stmt) -> dict:
+    cols = Job.__table__.c
+    excluded = stmt.excluded
+    return {
+        "title": excluded.title,
+        "description": func.coalesce(excluded.description, cols.description),
+        "parsed_desc": _merged_parsed_desc(cols, excluded),
+        "location": func.coalesce(excluded.location, cols.location),
+        "posted_at": func.coalesce(excluded.posted_at, cols.posted_at),
+        "deadline": func.coalesce(excluded.deadline, cols.deadline),
+        # Compensation is an authoritative successful-snapshot field.
+        # Replacing with NULL lets employer removals and parser corrections
+        # clear stale values; failed provider fetches never reach upsert.
+        "salary_min": excluded.salary_min,
+        "salary_max": excluded.salary_max,
+        "updated_at": func.now(),
     }
 
 
@@ -48,23 +83,9 @@ async def upsert_job(db: AsyncSession, raw: RawJob, company_id: int) -> Job | No
         return None
 
     stmt = pg_insert(Job).values(values)
-    cols = Job.__table__.c
-    excluded = stmt.excluded
     stmt = stmt.on_conflict_do_update(
         index_elements=["url"],
-        set_={
-            "title": excluded.title,
-            "description": func.coalesce(excluded.description, cols.description),
-            "location": func.coalesce(excluded.location, cols.location),
-            "posted_at": func.coalesce(excluded.posted_at, cols.posted_at),
-            "deadline": func.coalesce(excluded.deadline, cols.deadline),
-            # Compensation is an authoritative successful-snapshot field.
-            # Replacing with NULL lets employer removals and parser corrections
-            # clear stale values; failed provider fetches never reach upsert.
-            "salary_min": excluded.salary_min,
-            "salary_max": excluded.salary_max,
-            "updated_at": func.now(),
-        },
+        set_=_conflict_update_values(stmt),
     ).returning(Job)
     stmt = stmt.execution_options(populate_existing=True)
     result = await db.execute(stmt)
@@ -92,6 +113,8 @@ async def ensure_description(db: AsyncSession, job: Job) -> None:
         desc = await candidate.fetch_description(job.company.slug, job.url)
         if desc:
             job.description = sanitize_job_html(desc)
+            plain_text = normalize_job_description_text(html=job.description)
+            job.parsed_desc = merge_plain_text(job.parsed_desc, plain_text)
             await db.flush()
             return
 
@@ -125,22 +148,9 @@ async def upsert_jobs(db: AsyncSession, raw_jobs: list[RawJob], company_id: int)
     for offset in range(0, len(raw_values), UPSERT_CHUNK_SIZE):
         chunk = raw_values[offset : offset + UPSERT_CHUNK_SIZE]
         stmt = pg_insert(Job).values(chunk)
-        cols = Job.__table__.c
-        excluded = stmt.excluded
         stmt = stmt.on_conflict_do_update(
             index_elements=["url"],
-            set_={
-                "title": excluded.title,
-                "description": func.coalesce(excluded.description, cols.description),
-                "location": func.coalesce(excluded.location, cols.location),
-                "posted_at": func.coalesce(excluded.posted_at, cols.posted_at),
-                "deadline": func.coalesce(excluded.deadline, cols.deadline),
-                # See upsert_job: salary intentionally replaces rather than
-                # coalesces because this is a successful board snapshot.
-                "salary_min": excluded.salary_min,
-                "salary_max": excluded.salary_max,
-                "updated_at": func.now(),
-            },
+            set_=_conflict_update_values(stmt),
         ).returning(Job)
         stmt = stmt.execution_options(populate_existing=True)
         result = await db.execute(stmt)

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.company import Company
 from app.models.job import Job
 from app.services import company_service, job_service, search_service
+from app.services.job_description_backfill import backfill_job_description_text
 from app.sources import SOURCES
 from app.sources import base as source_base
 from app.sources.base import RawJob
@@ -82,7 +83,7 @@ async def test_same_feed_called_twice_upserts_one_job(
     assert stored[0].url == "https://boards.greenhouse.io/pytest-idempotent/jobs/12345"
     assert stored[0].title == "Platform Engineer v2"
     assert stored[0].description == "<p>Description revision 2</p>"
-    assert stored[0].parsed_desc is None
+    assert stored[0].parsed_desc == {"plain_text": "Description revision 2"}
 
 
 async def test_description_is_sanitized_without_overwriting_parsed_metadata(
@@ -121,8 +122,7 @@ async def test_description_is_sanitized_without_overwriting_parsed_metadata(
                 company=company.name,
                 location="Remote",
                 description=(
-                    '<h2 onclick="bad()">Requirements</h2><p>Python</p>'
-                    "<script>bad()</script>"
+                    '<h2 onclick="bad()">Requirements</h2><p>Python</p>' "<script>bad()</script>"
                 ),
             )
         ],
@@ -131,7 +131,58 @@ async def test_description_is_sanitized_without_overwriting_parsed_metadata(
     await db.commit()
 
     assert refreshed[0].description == "<h2>Requirements</h2><p>Python</p>"
-    assert refreshed[0].parsed_desc == {"required_skills": ["Python"]}
+    assert refreshed[0].parsed_desc == {
+        "required_skills": ["Python"],
+        "plain_text": "Requirements\nPython",
+    }
+
+
+async def test_description_text_backfill_is_dry_run_safe_resumable_and_non_destructive(
+    db: AsyncSession,
+    create_ingestion_company,
+):
+    company = await create_ingestion_company(
+        "Description Backfill ATS",
+        "https://api.lever.co/v0/postings/pytest-description-backfill",
+    )
+    stored = await job_service.upsert_jobs(
+        db,
+        [
+            RawJob(
+                title="Data Engineer",
+                url="https://jobs.lever.co/pytest-description-backfill/job-1",
+                company=company.name,
+                location="Remote",
+                description="<h2>Requirements</h2><ul><li>Python</li></ul>",
+            )
+        ],
+        company.id,
+    )
+    stored[0].parsed_desc = {"required_skills": ["Python"]}
+    await db.commit()
+    job_id = stored[0].id
+
+    dry_run = await backfill_job_description_text(
+        db,
+        after_id=job_id - 1,
+        limit=1,
+        dry_run=True,
+    )
+    await db.refresh(stored[0])
+    assert dry_run.eligible == 1
+    assert stored[0].parsed_desc == {"required_skills": ["Python"]}
+
+    applied = await backfill_job_description_text(db, after_id=job_id - 1, limit=1)
+    await db.refresh(stored[0])
+    assert applied.eligible == 1
+    assert stored[0].parsed_desc == {
+        "required_skills": ["Python"],
+        "plain_text": "Requirements\n- Python",
+    }
+
+    repeated = await backfill_job_description_text(db, after_id=job_id - 1, limit=1)
+    assert repeated.eligible == 0
+    assert repeated.skipped_existing == 1
 
 
 async def test_jobs_api_exposes_sanitized_html_in_description_only(
@@ -166,9 +217,7 @@ async def test_jobs_api_exposes_sanitized_html_in_description_only(
     assert response.status_code == 200
     body = response.json()
     assert body["total"] == 1
-    assert body["results"][0]["description"] == (
-        "<h2>Requirements</h2><ul><li>Python</li></ul>"
-    )
+    assert body["results"][0]["description"] == ("<h2>Requirements</h2><ul><li>Python</li></ul>")
     assert "description_html" not in body["results"][0]
 
 

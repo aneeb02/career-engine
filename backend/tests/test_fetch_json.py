@@ -60,6 +60,7 @@ async def test_fetch_json_retries_rate_limit(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal requests
         requests += 1
+        assert request.headers["Accept"] == "application/json"
         if requests == 1:
             return httpx.Response(
                 429,

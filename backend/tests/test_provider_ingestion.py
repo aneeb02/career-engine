@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
@@ -118,6 +118,9 @@ async def test_greenhouse_fixture_is_ingested_end_to_end(
         "salary_max": 185000,
         "deadline": "2026-08-15T23:59:59Z",
     }
+    stored = await db.scalar(select(Job).where(Job.url == job["url"]))
+    assert stored is not None
+    assert stored.parsed_desc == {"plain_text": "About the role\nBuild reliable systems."}
 
 
 async def test_lever_fixture_is_ingested_end_to_end(
@@ -167,6 +170,14 @@ async def test_lever_fixture_is_ingested_end_to_end(
         "salary_max": 145000,
         "deadline": None,
     }
+    stored = await db.scalar(select(Job).where(Job.url == job["url"]))
+    assert stored is not None
+    assert stored.parsed_desc == {
+        "plain_text": (
+            "Build reliable services.\nRequirements\n- Python\n- PostgreSQL\n"
+            "Equal opportunity employer."
+        )
+    }
 
 
 async def test_ashby_fixture_is_ingested_end_to_end(
@@ -214,3 +225,6 @@ async def test_ashby_fixture_is_ingested_end_to_end(
         "salary_max": 175000,
         "deadline": None,
     }
+    stored = await db.scalar(select(Job).where(Job.url == job["url"]))
+    assert stored is not None
+    assert stored.parsed_desc == {"plain_text": "Own important product systems."}

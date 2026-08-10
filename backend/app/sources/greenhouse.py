@@ -1,5 +1,6 @@
 import re
 
+from app.job_description import normalize_job_description_text
 from app.sources.base import (
     BaseATSSource,
     RawJob,
@@ -53,8 +54,8 @@ class GreenhouseSource(BaseATSSource):
         if not url:
             return None
         raw_content = raw.get("content")
-        plain_description = strip_html(raw_content)
         description = sanitize_job_html(raw_content, decode_markup=True)
+        plain_description = normalize_job_description_text(html=description)
         salary_min, salary_max = _salary_range(raw, plain_description)
         return RawJob(
             title=raw.get("title", ""),
@@ -62,6 +63,7 @@ class GreenhouseSource(BaseATSSource):
             company=company_name,
             location=(raw.get("location") or {}).get("name", ""),
             description=description or plain_description,
+            description_text=plain_description,
             source_name=self.name,
             # first_published is set once at posting time and never moves.
             # (updated_at also exists here — unused until we do change detection.)
@@ -87,8 +89,4 @@ class GreenhouseSource(BaseATSSource):
         except Exception:
             return None
         raw_content = data.get("content")
-        return (
-            sanitize_job_html(raw_content, decode_markup=True)
-            or strip_html(raw_content)
-            or None
-        )
+        return sanitize_job_html(raw_content, decode_markup=True) or strip_html(raw_content) or None

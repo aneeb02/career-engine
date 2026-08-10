@@ -1,3 +1,4 @@
+from app.job_description import normalize_job_description_text
 from app.sources.base import (
     BaseATSSource,
     RawJob,
@@ -64,14 +65,18 @@ class AshbySource(BaseATSSource):
         if not url or raw.get("isListed") is False:
             return None
         salary_min, salary_max = _salary_range(raw)
-        plain_description = raw.get("descriptionPlain", "") or ""
         description = sanitize_job_html(raw.get("descriptionHtml"))
+        plain_description = normalize_job_description_text(
+            plain_text=raw.get("descriptionPlain"),
+            html=description,
+        )
         return RawJob(
             title=raw.get("title", ""),
             url=url,
             company=company_name,
             location=_locations(raw),
             description=description or plain_description,
+            description_text=plain_description,
             source_name=self.name,
             posted_at=parse_datetime(raw.get("publishedAt")),
             salary_min=salary_min,
